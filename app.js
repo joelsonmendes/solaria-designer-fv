@@ -36,7 +36,7 @@ const clamp = (v,min,max) => Math.min(max,Math.max(min,v));
 const fmt = (v,d=2) => Number.isFinite(v) ? Number(v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d}) : '—';
 const fmt0 = v => fmt(v,0);
 const ceilStep = (v,step=.5) => Math.ceil(v/step)*step;
-const nextStd = (v,list) => list.find(x=>x>=v) ?? Math.ceil(v/10)*10;
+const nextStd = (v,list) => Number.isFinite(v)&&v>0?(list.find(x=>x>=v)??null):null;
 const esc = s => String(s ?? '').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 
 function toast(message){
@@ -225,40 +225,30 @@ function calcRoof(requiredModules=0){
   return {rw,rh,set,gap,mw,mh,uw,uh,cols,rows,geom,maxModules,area,moduleArea,requiredModules,fit:requiredModules<=maxModules};
 }
 
-function autoString(minModules){
-  const voc=Math.max(.1,num('moduleVoc')),vmp=Math.max(.1,num('moduleVmp')),imp=Math.max(.01,num('moduleImp'));
-  const vocCoeff=num('vocCoeff')/100,vmpCoeff=num('vmpCoeff')/100,tmin=num('tmin'),tmax=num('tcellMax');
-  const vmax=Math.max(1,num('invVmax')),mpptMin=Math.max(1,num('mpptMin')),mpptMax=Math.max(mpptMin,num('mpptMax'));
-  const mpptCurrent=Math.max(.1,num('mpptCurrent')),mpptCount=Math.max(1,Math.floor(num('mpptCount')));
-  const vocCold=voc*(1+vocCoeff*(tmin-25));
-  const vmpCold=vmp*(1+vmpCoeff*(tmin-25));
-  const vmpHot=vmp*(1+vmpCoeff*(tmax-25));
-  const maxSeriesVdc=Math.floor(vmax/vocCold);
-  const maxSeriesMppt=Math.floor(mpptMax/vmpCold);
-  const maxSeries=Math.max(1,Math.min(maxSeriesVdc,maxSeriesMppt));
-  const minSeries=Math.max(1,Math.ceil(mpptMin/vmpHot));
-  const maxParPerMppt=Math.max(1,Math.floor(mpptCurrent/imp));
-  let best=null, fallback=null;
-  const searchLimit=Math.max(maxSeries*2,30);
-  for(let extra=0;extra<=searchLimit;extra++){
-    const m=Math.max(1,Math.ceil(minModules)+extra);
-    for(let s=minSeries;s<=maxSeries;s++){
-      if(m%s!==0) continue;
-      const strings=m/s,perMppt=Math.ceil(strings/mpptCount),current=perMppt*imp;
-      const score=extra*100+Math.abs(s-(minSeries+maxSeries)/2)+perMppt*.1;
-      const cand={modules:m,extra,series:s,strings,perMppt,current,currentOk:perMppt<=maxParPerMppt};
-      if(!fallback||score<fallback.score) fallback={...cand,score};
-      if(cand.currentOk&&(!best||score<best.score)) best={...cand,score};
-    }
-    if(best&&extra>best.extra+2) break;
-  }
-  const chosen=best||fallback||{modules:minModules,extra:0,series:Math.min(Math.max(minSeries,1),Math.max(maxSeries,1)),strings:1,perMppt:1,current:imp,currentOk:false};
-  return {
-    ...chosen,vocCold,vmpCold,vmpHot,minSeries,maxSeries,maxSeriesVdc,maxSeriesMppt,maxParPerMppt,
-    stringVmp:chosen.series*vmp,stringVocCold:chosen.series*vocCold,stringVmpHot:chosen.series*vmpHot,stringVmpCold:chosen.series*vmpCold
-  };
+function stringEngine(minModules,{voc,vmp,imp,isc,vocCoeff,vmpCoeff,tmin,tmax,vmax,mpptMin,mpptMax,mpptCurrent,mpptCount,mpptIsc}){
+ const invalid={modules:minModules,extra:0,series:0,strings:0,perMppt:0,current:NaN,currentOk:false,valid:false,vocCold:NaN,vmpCold:NaN,vmpHot:NaN,minSeries:NaN,maxSeries:NaN,maxSeriesVdc:NaN,maxSeriesMppt:NaN,maxParPerMppt:0,stringVmp:NaN,stringVocCold:NaN,stringVmpHot:NaN,stringVmpCold:NaN};
+ if(![voc,vmp,imp,isc,vocCoeff,vmpCoeff,tmin,tmax,vmax,mpptMin,mpptMax,mpptCurrent,mpptIsc].every(Number.isFinite)||!Number.isSafeInteger(minModules)||minModules<1||voc<=vmp||vmp<=0||isc<imp||imp<=0||vocCoeff>0||vmpCoeff>0||tmin>tmax||vmax<=0||mpptMin<=0||mpptMax<mpptMin||mpptCurrent<=0||mpptIsc<=0||!Number.isInteger(mpptCount)||mpptCount<1||mpptCount>20)return invalid;
+ const vocCold=voc*(1+vocCoeff*(tmin-25)),vmpCold=vmp*(1+vmpCoeff*(tmin-25)),vmpHot=vmp*(1+vmpCoeff*(tmax-25));
+ if(![vocCold,vmpCold,vmpHot].every(x=>Number.isFinite(x)&&x>0))return invalid;
+ const maxSeriesVdc=Math.floor(vmax/vocCold),maxSeriesMppt=Math.floor(mpptMax/vmpCold),maxSeries=Math.min(maxSeriesVdc,maxSeriesMppt),minSeries=Math.max(1,Math.ceil(mpptMin/vmpHot)),maxParPerMppt=Math.min(Math.floor(mpptCurrent/imp),Math.floor(mpptIsc/isc));
+ const limits={vocCold,vmpCold,vmpHot,minSeries,maxSeries,maxSeriesVdc,maxSeriesMppt,maxParPerMppt};
+ if(maxSeries<minSeries||maxParPerMppt<1||maxSeries>10000)return {...invalid,...limits};
+ let best=null;
+ for(let series=minSeries;series<=maxSeries;series++){
+  const strings=Math.ceil(minModules/series),modules=strings*series,perMppt=Math.ceil(strings/mpptCount);
+  if(perMppt>maxParPerMppt||!Number.isSafeInteger(modules))continue;
+  const score=(modules-minModules)*100+Math.abs(series-(minSeries+maxSeries)/2)+perMppt*.1;
+  if(!best||score<best.score)best={series,strings,modules,perMppt,current:perMppt*imp,extra:modules-minModules,score};
+ }
+ if(!best)return {...invalid,...limits};
+ return {...best,...limits,valid:true,currentOk:true,stringVmp:best.series*vmp,stringVocCold:best.series*vocCold,stringVmpHot:best.series*vmpHot,stringVmpCold:best.series*vmpCold};
 }
-
+function acOutputCurrent(kw,v,pf,phases){return [kw,v,pf].every(x=>Number.isFinite(x)&&x>0)&&pf<=1&&[1,3].includes(phases)?kw*1000/(v*pf*(phases===3?Math.sqrt(3):1)):NaN}
+function cappedSaving(value,cap){return Math.max(0,Math.min(value,cap))}
+function autoString(minModules){
+ const x={voc:num('moduleVoc'),vmp:num('moduleVmp'),imp:num('moduleImp'),isc:num('moduleIsc'),vocCoeff:num('vocCoeff')/100,vmpCoeff:num('vmpCoeff')/100,tmin:num('tmin'),tmax:num('tcellMax'),vmax:num('invVmax'),mpptMin:num('mpptMin'),mpptMax:num('mpptMax'),mpptCurrent:num('mpptCurrent'),mpptCount:num('mpptCount'),mpptIsc:num('mpptIsc')};
+ return stringEngine(minModules,x);
+}
 function computeBattery(annualConsumption,peakKw){
   if(state.mode==='ongrid') return {requiredNominal:0,units:0,actualNominal:0,usable:0,ah:0,backupHours:0,powerUnits:0,loadPct:0,criticalDaily:0};
   const daily=annualConsumption/365.25;
@@ -269,7 +259,7 @@ function computeBattery(annualConsumption,peakKw){
   const requiredNominal=criticalDaily*(autonomy/24)/(dod*eff)*margin;
   const unitKwh=Math.max(.1,num('batteryUnitKwh')),unitKw=Math.max(.1,num('batteryUnitKw'));
   const energyUnits=Math.ceil(requiredNominal/unitKwh);
-  const criticalPeak=peakKw*loadPct;
+  const criticalPeak=peakKw; // hipótese conservadora: pico simultâneo integral; % energia não define pico
   const powerUnits=Math.ceil(criticalPeak/unitKw);
   const units=Math.max(energyUnits,powerUnits,1);
   const actualNominal=units*unitKwh,usable=actualNominal*dod*eff;
@@ -280,12 +270,12 @@ function computeBattery(annualConsumption,peakKw){
 
 function computeElectrical(calc){
   const phases=Math.max(1,Number($('phases').value)),v=Math.max(1,num('acVoltage')),pf=clamp(num('acPf'),.5,1),invEff=clamp(num('invEff'),.8,1);
-  const acI=phases===3?(calc.invKw*1000)/(Math.sqrt(3)*v*pf*invEff):(calc.invKw*1000)/(v*pf*invEff);
+  const acI=acOutputCurrent(calc.invKw,v,pf,phases);
   const factor=clamp(num('protectionFactor'),1,2);
   const breaker=nextStd(acI*factor,stdCurrent);
   const rho=$('conductor').value==='aluminum'?0.0282:0.0175;
   const dcI=Math.max(.1,num('moduleIsc'))*1.25;
-  const dcV=Math.max(1,calc.str.stringVmp);
+  const dcV=calc.str.valid?calc.str.stringVmpHot:NaN;
   const dcDropV=dcV*clamp(num('dcDropPct'),.1,10)/100;
   const dcSectionCalc=(2*rho*Math.max(1,num('dcLength'))*dcI)/dcDropV;
   const dcSection=nextStd(dcSectionCalc,stdCable);
@@ -293,10 +283,10 @@ function computeElectrical(calc){
   const acFactor=phases===3?Math.sqrt(3):2;
   const acSectionCalc=(acFactor*rho*Math.max(1,num('acLength'))*acI)/acDropV;
   const acSection=nextStd(acSectionCalc,stdCable);
-  const stringFuse=nextStd(num('moduleIsc')*1.25,stdCurrent);
+  const stringFuse=calc.str.valid?nextStd(num('moduleIsc')*1.25,stdCurrent):null;
   const moduleMaxFuse=Math.max(1,num('moduleMaxFuse'));
   const perMpptStrings=calc.str.perMppt;
-  const dcSwitch=nextStd(num('moduleIsc')*1.25*perMpptStrings,stdCurrent);
+  const dcSwitch=calc.str.valid?nextStd(num('moduleIsc')*1.25*perMpptStrings,stdCurrent):null;
   const icc=Math.max(0,num('availableIcc'));
   const breaking=icc>0?nextStd(icc,stdBreaking):null;
   const spd=$('hasSpda').value==='yes'?'Tipo 1+2 (avaliar coordenação com SPDA)':'Tipo 2 (confirmar análise de risco/instalação)';
@@ -318,7 +308,7 @@ function computeFinance(calc){
     const valueFactor=state.mode==='offgrid'?1:(self+(1-self)*exportVal);
     const energyValue=useful*tariff*Math.pow(1+escalation,y-1)*valueFactor;
     const maxSaving=Math.max(0,preBill*Math.pow(1+escalation,y-1)-minBill);
-    const savings=Math.min(energyValue,maxSaving||energyValue);
+    const savings=cappedSaving(energyValue,maxSaving);
     const om=capex*omPct;
     const flow=savings-om;
     flows.push(flow); cumulative+=flow;
@@ -435,8 +425,8 @@ function renderRoof(){
 
 function renderEquipment(){
   const c=state.calc,s=c.str;
-  let cls='good',text='Compatível';
-  if(s.minSeries>s.maxSeries){cls='bad';text='Janela incompatível'} else if(!s.currentOk){cls='warn';text='Rever corrente/MPPT'}
+  let cls='warn',text='Compatibilidade preliminar (não homologada)';
+  if(!s.valid){cls='bad';text='Sem configuração válida — revise o inversor/MPPT'}
   $('mpptPill').textContent=`${text} • ${s.series}S × ${s.strings} strings`;
   $('mpptPill').className=`score-pill ${cls}`;
   $('stringDashboard').innerHTML=[
@@ -468,13 +458,13 @@ function renderBattery(){
     ['Capacidade elétrica',`${fmt(b.ah,0)} Ah`,`${fmt0(num('bankVoltage'))} V nominal`,''],
     ['Unidades por energia',`${b.energyUnits}`,'critério energético',''],
     ['Unidades por potência',`${b.powerUnits}`,'critério de descarga contínua',b.powerUnits>b.energyUnits?'warn':'good'],
-    ['Pico crítico',`${fmt(b.criticalPeak,1)} kW`,state.mode==='hybrid'?`${fmt(num('essentialPct'),0)}% do pico informado`:'pico integral','']
+    ['Pico crítico',`${fmt(b.criticalPeak,1)} kW`,'pico integral informado (hipótese conservadora)','']
   ].map(x=>`<div class="dash-card ${x[3]||''}"><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');
 }
 
 function renderElectrical(){
   const e=state.calc.electrical;
-  const fuseOk=e.stringFuse<=e.moduleMaxFuse;
+  const fuseOk=e.stringFuse!==null&&e.stringFuse<=e.moduleMaxFuse;
   $('electricalPill').textContent=`Ica ${fmt(e.acI,1)} A • disjuntor prévio ${e.breaker} A`;
   $('electricalPill').className=`score-pill ${fuseOk?'good':'warn'}`;
   $('electricalDashboard').innerHTML=[
@@ -535,17 +525,17 @@ function renderAlerts(){
   a.push(makeAlert('good',`Gerador configurado com ${c.modules} módulos de ${fmt0(num('moduleWp'))} Wp, totalizando ${fmt(c.pvInstalled,2)} kWp.`));
   if(!state.solar) a.push(makeAlert('warn',`Base climática não consultada: foi usada HSP manual de ${fmt(num('manualHsp'),2)} kWh/m².dia.`));
   if(c.roof.fit) a.push(makeAlert('good',`A área informada comporta até ${c.roof.maxModules} módulos; o sistema requer ${c.modules}.`)); else a.push(makeAlert('bad',`A área comporta ${c.roof.maxModules} módulos, mas o dimensionamento precisa de ${c.modules}. Faltam ${c.modules-c.roof.maxModules} posições.`));
-  if(s.minSeries>s.maxSeries) a.push(makeAlert('bad',`A janela MPPT é incompatível: mínimo calculado ${s.minSeries} módulos/série e máximo ${s.maxSeries}.`));
+  if(!s.valid) a.push(makeAlert('bad',`A janela MPPT é incompatível: mínimo calculado ${s.minSeries} módulos/série e máximo ${s.maxSeries}.`));
   else a.push(makeAlert('good',`Auto-string: ${s.series} módulos em série × ${s.strings} strings; faixa permitida ${s.minSeries}–${s.maxSeries} módulos/série.`));
-  if(!s.currentOk) a.push(makeAlert('bad',`Corrente média por MPPT ${fmt(s.current,1)} A supera o limite informado de ${fmt(num('mpptCurrent'),1)} A. Aumente MPPTs ou revise o inversor.`));
+  if(!s.valid) a.push(makeAlert('bad','Nenhuma associação série/paralelo válida. Quantidade de módulos é apenas estimativa energética. Não utilizar diagrama, lista de materiais ou pré-seleção elétrica.'));
   if(c.dcacActual<.8||c.dcacActual>1.55) a.push(makeAlert('warn',`Relação DC/AC ${fmt(c.dcacActual,2)} está fora da faixa usual de projeto adotada na ferramenta; confira clipping, fabricante e objetivo do sistema.`));
-  if(e.stringFuse>e.moduleMaxFuse) a.push(makeAlert('bad',`A pré-seleção de proteção de string (${e.stringFuse} A) excede o fusível máximo do módulo informado (${fmt0(e.moduleMaxFuse)} A).`));
+  if(e.stringFuse!==null&&e.stringFuse>e.moduleMaxFuse) a.push(makeAlert('bad',`A pré-seleção de proteção de string (${e.stringFuse} A) excede o fusível máximo do módulo informado (${fmt0(e.moduleMaxFuse)} A).`));
   if(e.icc<=0) a.push(makeAlert('warn','Corrente de curto-circuito disponível no ponto não informada. Sem ela não é possível fechar a capacidade de interrupção do dispositivo.'));
   if(c.invKw>75) a.push(makeAlert('warn',`Potência CA de ${fmt(c.invKw,1)} kW supera 75 kW. No Brasil, verifique o enquadramento regulatório como minigeração distribuída, requisitos de acesso e estudos específicos da distribuidora.`));
   else a.push(makeAlert('good','Potência CA dentro da faixa de microgeração distribuída (até 75 kW); ainda é necessário validar os requisitos da distribuidora e o enquadramento do empreendimento.'));
   if(state.mode!=='ongrid') a.push(makeAlert('good',`Banco selecionado: ${fmt(c.battery.actualNominal,1)} kWh nominais e aproximadamente ${fmt(c.battery.backupHours,1)} h de autonomia para a carga de projeto.`));
   if(num('arrayTilt')===0) a.push(makeAlert('warn','Inclinação 0° informada. Verifique drenagem, sujeira e recomendação estrutural/mecânica do arranjo.'));
-  a.push(makeAlert('warn','Cabos e proteções mostrados são pré-dimensionamentos. Verifique Iz, fatores de correção, curto-circuito, seletividade, DPS, aterramento e exigências da distribuidora antes do projeto executivo.'));
+  a.push(makeAlert('warn','SIMULAÇÃO EDUCACIONAL — sem liberação executiva. Limites Isc/Imp de MPPT informados não substituem análise de corrente de projeto, entradas físicas, bifacialidade, datasheets e proteção contra corrente reversa. Cabos e proteções mostrados são pré-dimensionamentos. Verifique Iz, fatores de correção, curto-circuito, seletividade, DPS, aterramento e exigências da distribuidora antes do projeto executivo.'));
   state.alerts=a;
   $('alerts').innerHTML=a.map(x=>`<div class="alert ${x.severity}">${esc(x.message)}</div>`).join('');
   const bad=a.filter(x=>x.severity==='bad').length,warn=a.filter(x=>x.severity==='warn').length;
@@ -751,7 +741,7 @@ function bindEvents(){
   $('advancedLosses').addEventListener('change',()=>{invalidateDetailedSimulation();calculate()});
   $('targetOffset').addEventListener('input',()=>{invalidateDetailedSimulation();calculate()});
   $('pvgisSimBtn').addEventListener('click',simulatePVGIS);$('offgridSimBtn').addEventListener('click',simulateOffgrid);
-  $('saveBtn').addEventListener('click',saveProject);$('exportJsonBtn').addEventListener('click',exportProject);$('importJson').addEventListener('change',e=>{if(e.target.files?.[0])importProject(e.target.files[0]);e.target.value='' });$('shareBtn').addEventListener('click',shareProject);$('printBtn').addEventListener('click',()=>{calculate();window.print()});
+  $('saveBtn').addEventListener('click',saveProject);$('exportJsonBtn').addEventListener('click',exportProject);$('importJson').addEventListener('change',e=>{if(e.target.files?.[0])importProject(e.target.files[0]);e.target.value='' });$('shareBtn').addEventListener('click',shareProject);$('printBtn').addEventListener('click',()=>{const c=calculate();if(!c.str.valid){toast('Relatório bloqueado: não existe arranjo compatível.');return;}window.print()});
   $('exportSvgBtn').addEventListener('click',exportSvg);$('resetDiagramBtn').addEventListener('click',()=>renderDiagram(true));
   ['labelPv','labelInv','labelDcProt','labelAcProt'].forEach(id=>$(id).addEventListener('input',()=>{renderDiagram();scheduleSave()}));
   const recalcInputs=$$('input[id],select[id]').filter(el=>!['address','projectName','clientName','labelPv','labelInv','labelDcProt','labelAcProt','importJson'].includes(el.id));

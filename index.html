@@ -27,7 +27,7 @@
       <button class="btn btn-primary" id="printBtn">PDF</button>
     </div>
   </div>
-</header>
+</header><style>.tech-audit-seal{margin:12px auto;max-width:1140px;padding:12px 16px;border:1px solid #36d4a0;border-radius:12px;background:#102b2c;color:#eff7ff;display:flex;align-items:center;gap:12px;box-sizing:border-box}.tech-audit-seal svg{width:36px;height:36px;color:#36d4a0;flex:none}.tech-audit-seal strong,.tech-audit-seal a{color:#8df2ce}.tech-audit-seal small{display:block;color:#d1e5df}</style><aside class="tech-audit-seal" aria-label="Situação da auditoria técnica"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M24 3 42 10v13c0 12-10 19-18 22C16 42 6 35 6 23V10Z"/><path d="m15 24 6 6 13-14"/></svg><div><strong>SENAI HUB TECH TOOLS · CÁLCULOS TESTADOS</strong><small>FV-AUD-2026-12-09-01 · Associação de strings, corrente CA e limite de economia. Homologação integral pendente.</small><small>Uso educacional, não autoriza execução. Informe Isc máximo por MPPT conforme fabricante. Referência: <a href="https://cobei.org.br/noticias/abnt-nbr-166902019-instalacoes-eletricas-de-arranjos-fotovoltaicos-requisitos-de-projeto/" target="_blank" rel="noopener noreferrer">ABNT NBR 16690:2019</a>.</small></div></aside>
 
 <main class="shell">
   <aside class="project-rail no-print">
@@ -182,7 +182,7 @@
           <div class="field"><label>Vcc máxima (V)</label><input id="invVmax" type="number" value="1100"/></div>
           <div class="field"><label>MPPT mínimo (V)</label><input id="mpptMin" type="number" value="180"/></div>
           <div class="field"><label>MPPT máximo (V)</label><input id="mpptMax" type="number" value="1000"/></div>
-          <div class="field"><label>Corrente máx. por MPPT (A)</label><input id="mpptCurrent" type="number" value="32"/></div>
+          <div class="field"><label>Corrente máx. por MPPT (A)</label><input id="mpptCurrent" type="number" value="32"/></div><div class="field"><label>Isc máximo por MPPT (A) — datasheet</label><input id="mpptIsc" type="number" min="0.01" step="0.1" placeholder="Obrigatório; consultar fabricante"/></div>
         </div>
         <div class="form-grid four">
           <div class="field"><label>Temperatura mínima (°C)</label><input id="tmin" type="number" value="5"/></div>
